@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getOwnedApplication } from "@/lib/extDb";
-import { essayFromNotion } from "@/lib/notionFill";
+import { buildEssayPrompt, essayFromNotion } from "@/lib/notionFill";
 import { adminSessionOrResponse } from "@/lib/session";
 
 export const maxDuration = 300;
@@ -10,7 +10,8 @@ export const maxDuration = 300;
 export async function POST(req: NextRequest) {
   const session = await adminSessionOrResponse();
   if (session instanceof NextResponse) return session;
-  const { question, max_length, application_id, page_text } = (await req.json()) as {
+  const { question, max_length, application_id, page_text, mode } = (await req.json()) as {
+    mode?: "prompt";
     question?: string;
     max_length?: number | null;
     application_id?: string;
@@ -33,10 +34,10 @@ export async function POST(req: NextRequest) {
       posting = row?.posting || undefined;
     }
   }
+  const input = { question, maxLength: max_length || null, company, jobRole, posting, pageText: page_text };
   try {
-    return NextResponse.json(
-      await essayFromNotion({ question, maxLength: max_length || null, company, jobRole, posting, pageText: page_text })
-    );
+    if (mode === "prompt") return NextResponse.json(await buildEssayPrompt(input));
+    return NextResponse.json(await essayFromNotion(input));
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }

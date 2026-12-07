@@ -140,6 +140,17 @@ export const SHORTEN_SYSTEM = `당신은 자기소개서 편집 전문가입니�
 
 출력: 압축된 답안 본문만. 마크다운·이모지·부연 설명 금지.`;
 
+export function buildShortenPrompt(questionText: string, text: string, goal: number): string {
+  return `[자기소개서 문항]
+${questionText || "(문항 정보 없음)"}
+
+[현재 답안 (${text.length}자)]
+${text}
+
+[요청]
+위 답안을 공백 포함 ${goal}자 이내로 압축해줘. 반드시 ${goal}자를 넘지 마.`;
+}
+
 /** 글자수 제한 안에 들어올 때까지 최대 2번 압축 */
 export async function shortenText(
   questionText: string,
@@ -151,15 +162,7 @@ export async function shortenText(
   for (let attempt = 0; attempt < 2 && current.length > targetLength; attempt++) {
     // 두 번째 시도는 여유를 두고 더 짧게 요청
     const goal = attempt === 0 ? targetLength : Math.floor(targetLength * 0.9);
-    const prompt = `[자기소개서 문항]
-${questionText || "(문항 정보 없음)"}
-
-[현재 답안 (${current.length}자)]
-${current}
-
-[요청]
-위 답안을 공백 포함 ${goal}자 이내로 압축해줘. 반드시 ${goal}자를 넘지 마.`;
-    const res = await runClaude(prompt, SHORTEN_SYSTEM);
+    const res = await runClaude(buildShortenPrompt(questionText, current, goal), SHORTEN_SYSTEM);
     current = res.text.trim();
     if (res.costUsd != null) cost = (cost ?? 0) + res.costUsd;
   }

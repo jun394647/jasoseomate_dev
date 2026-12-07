@@ -44,9 +44,10 @@ function profileForFields(p: NotionProfile): string {
     .slice(0, 60000);
 }
 
-export async function fillFieldsFromNotion(
-  fields: FillField[]
-): Promise<{ data: ({ value: string; source: string } | null)[]; costUsd: number | null }> {
+export type FillOutput = ({ value: string; source: string } | null)[];
+
+/** 노션 조회 + 프롬프트 조립만 (AI 호출 없음) — 로컬 AI 모드에서 확장이 받아 간다 */
+export async function buildFillPrompt(fields: FillField[]): Promise<{ system: string; prompt: string }> {
   const profile = await loadNotionProfile();
   const list = fields
     .slice(0, 150)
@@ -58,8 +59,11 @@ export async function fillFieldsFromNotion(
         (f.maxLength ? ` 최대${f.maxLength}자` : "")
     )
     .join("\n");
-  const res = await runClaude(`${profileForFields(profile)}\n\n[입력칸 (페이지 순서)]\n${list}`, FILL_SYSTEM);
-  const arr = parseJsonLoose<{ i: number; value: unknown; source?: string }[]>(res.text);
+  return { system: FILL_SYSTEM, prompt: `${profileForFields(profile)}\n\n[입력칸 (페이지 순서)]\n${list}` };
+}
+
+export function parseFillOutput(text: string, fields: FillField[]): FillOutput {
+  const arr = parseJsonLoose<{ i: number; value: unknown; source?: string }[]>(text);
   const out: ({ value: string; source: string } | null)[] = fields.map(() => null);
   for (const r of Array.isArray(arr) ? arr : []) {
     if (typeof r?.i !== "number" || r.i < 0 || r.i >= out.length) continue;
@@ -69,7 +73,13 @@ export async function fillFieldsFromNotion(
     if (f.options?.length && !f.options.includes(value)) continue; // 선택지 밖 값은 버림
     out[r.i] = { value, source: (r.source ?? "").toString().slice(0, 80) };
   }
-  return { data: out, costUsd: res.costUsd };
+  return out;
+}
+
+export async function fillFieldsFromNotion(fields: FillField[]): Promise<{ data: FillOutput; costUsd: number | null }> {
+  const { system, prompt } = await buildFillPrompt(fields);
+  const res = await runClaude(prompt, system);
+  return { data: parseFillOutput(res.text, fields), costUsd: res.costUsd };
 }
 
 const ESSAY_SYSTEM = `당신은 한국 대기업 자기소개서 작성 전문가입니다. 지원자의 노션 기록에 있는 사실만으로 문항 답안을 씁니다.
@@ -105,14 +115,16 @@ function profileForEssay(p: NotionProfile): string {
     .slice(0, 70000);
 }
 
-export async function essayFromNotion(input: {
+export interface EssayInput {
   question: string;
   maxLength: number | null;
   company?: string;
   jobRole?: string;
   posting?: string;
   pageText?: string;
-}): Promise<{ text: string; sources: string[]; costUsd: number | null }> {
+}
+
+export async function buildEssayPrompt(input: EssayInput): Promise<{ system: string; prompt: string }> {
   const profile = await loadNotionProfile();
   const prompt = `${profileForEssay(profile)}
 
@@ -128,15 +140,26 @@ ${input.maxLength ? `(글자수 제한: 공백 포함 ${input.maxLength}자)` : 
 
 [요청]
 원칙을 모두 지켜 이 문항의 답안을 작성하고, 마지막 줄에 [근거]를 적어줘.`;
+  return { system: ESSAY_SYSTEM, prompt };
+}
 
-  const res = await runClaude(prompt, ESSAY_SYSTEM);
-  let cost = res.costUsd;
-  const m = res.text.match(/\n?\s*\[근거\]\s*(.*)\s*$/);
+export function parseEssayOutput(raw: string): { text: string; sources: string[] } {
+  const m = raw.match(/\n?\s*\[근거\]\s*(.*)\s*$/);
   const sources = m ? m[1].split("|").map((s) => s.trim()).filter(Boolean) : [];
-  let text = (m ? res.text.slice(0, m.index) : res.text)
+  const text = (m ? raw.slice(0, m.index) : raw)
     .replace(/^#{1,6}\s.*\n+/, "")
     .replace(/\*\*/g, "")
     .trim();
+  return { text, sources };
+}
+
+export async function essayFromNotion(input: EssayInput): Promise<{ text: string; sources: string[]; costUsd: number | null }> {
+  const { system, prompt } = await buildEssayPrompt(input);
+  const res = await runClaude(prompt, system);
+  let cost = res.costUsd;
+  const parsed = parseEssayOutput(res.text);
+  const sources = parsed.sources;
+  let text = parsed.text;
   if (input.maxLength && text.length > input.maxLength) {
     const s = await shortenText(input.question, text, input.maxLength);
     text = s.text;
