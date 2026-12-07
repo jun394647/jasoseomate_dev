@@ -12,6 +12,8 @@ export const TOKEN_COSTS = {
   self_intro: 50,
   company_report: 50,
   insights_outcomes: 50,
+  ext_extract: 20,
+  ext_match: 10,
 } as const;
 
 export type TokenReason = keyof typeof TOKEN_COSTS;

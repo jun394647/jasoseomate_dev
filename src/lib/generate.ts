@@ -81,6 +81,16 @@ export async function generateEssayDraft(
     searchChunks(userId, query, { sourceTypes: ["company", "company_archive"], topK: 4 }),
   ]);
 
+  // 임베딩을 못 쓰는 환경(로컬에 GLM 키 없음 등)에서는 RAG가 비어 경험 없이 생성되므로,
+  // 그때는 최근 경험/이력 원문을 직접 재료로 넣는다.
+  if (selectedSources.length === 0 && profileHits.length === 0) {
+    selectedSources = (await db
+      .prepare(`SELECT * FROM profile_sources WHERE user_id = ? ORDER BY updated_at DESC LIMIT 8`)
+      .all(userId)) as ProfileSource[];
+    selectedSources = selectedSources.map((s) => ({ ...s, content: s.content.slice(0, 1500) }));
+  }
+  const usedFallback = selectedIds.length === 0 && selectedSources.length > 0;
+
   const sampleMeta = new Map<string, string>();
   if (sampleHits.length > 0) {
     const ids = [...new Set(sampleHits.map((h) => h.chunk.source_id))];
@@ -95,7 +105,11 @@ export async function generateEssayDraft(
 
   const profileSection =
     selectedSources.length > 0
-      ? `\n[이 문항에 사용할 경험/이력 (지원자가 직접 지정 - 반드시 이 내용을 중심으로 작성)]\n${selectedSources
+      ? `\n[${
+          usedFallback
+            ? "지원자 경험/이력 전체 (이 중 문항과 기업에 가장 맞는 것을 골라 사용)"
+            : "이 문항에 사용할 경험/이력 (지원자가 직접 지정 - 반드시 이 내용을 중심으로 작성)"
+        }]\n${selectedSources
           .map(
             (s, i) =>
               `${i + 1}. [${PROFILE_CATEGORY_LABELS[s.category]}] ${s.title}\n${s.content}`
