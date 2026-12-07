@@ -54,7 +54,7 @@ function callout(emoji: string, text: string): NotionBlock {
 
 const DIVIDER: NotionBlock = { object: "block", type: "divider", divider: {} };
 
-async function notionFetch(path: string, method: string, body?: unknown): Promise<unknown> {
+export async function notionFetch(path: string, method: string, body?: unknown): Promise<unknown> {
   const res = await fetch(`https://api.notion.com/v1${path}`, {
     method,
     headers: {
@@ -116,7 +116,7 @@ function blockToText(block: NotionBlockResult): string {
   }
 }
 
-async function fetchBlocksText(blockId: string, depth: number): Promise<string[]> {
+export async function fetchBlocksText(blockId: string, depth: number): Promise<string[]> {
   const lines: string[] = [];
   let cursor: string | undefined;
 
