@@ -42,36 +42,50 @@ async function runGlm(userPrompt: string, systemPrompt: string): Promise<ClaudeR
     );
   }
   const baseUrl = (process.env.GLM_BASE_URL ?? "https://open.bigmodel.cn/api/paas/v4").replace(/\/$/, "");
-  const model = process.env.GLM_MODEL ?? "glm-4.7-flash";
+  // 무료 Flash 모델은 혼잡 시 429를 자주 낸다 → 잠시 쉬었다 재시도하고,
+  // GLM_FALLBACK_MODELS(쉼표 구분)가 있으면 그 모델로 넘어간다.
+  const models = [
+    process.env.GLM_MODEL ?? "glm-4.7-flash",
+    ...(process.env.GLM_FALLBACK_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean),
+  ];
+  const delays = [0, 3000, 8000];
+  let lastError = "";
 
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-      temperature: 0.7,
-      max_tokens: 4096,
-    }),
-    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-  });
+  for (const model of models) {
+    for (const delay of delays) {
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          temperature: 0.7,
+          max_tokens: 4096,
+        }),
+        signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+      });
 
-  const data = (await res.json().catch(() => ({}))) as GlmResponse;
-  if (!res.ok) {
-    throw new Error(`GLM API 오류 (${res.status}): ${data.error?.message ?? "unknown"}`);
+      const data = (await res.json().catch(() => ({}))) as GlmResponse;
+      if (res.ok) {
+        const text = data.choices?.[0]?.message?.content?.trim();
+        if (!text) throw new Error("GLM 응답이 비어 있습니다.");
+        // GLM Flash 계열은 무료/저가 정책 — 비용 추적은 생략
+        return { text, costUsd: null };
+      }
+      lastError = `GLM API 오류 (${res.status}, ${model}): ${data.error?.message ?? "unknown"}`;
+      const retryable = res.status === 429 || res.status >= 500;
+      if (!retryable) throw new Error(lastError);
+      console.warn(`[glm] ${lastError} — 재시도`);
+    }
   }
-  const text = data.choices?.[0]?.message?.content?.trim();
-  if (!text) {
-    throw new Error("GLM 응답이 비어 있습니다.");
-  }
-  // GLM Flash 계열은 무료/저가 정책 — 비용 추적은 생략
-  return { text, costUsd: null };
+  throw new Error(`${lastError} (재시도 ${delays.length}회 후에도 실패. 잠시 뒤 다시 시도하세요)`);
 }
 
 // ───── claude CLI (로컬 구독) ─────
