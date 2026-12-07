@@ -54,16 +54,33 @@ function callout(emoji: string, text: string): NotionBlock {
 
 const DIVIDER: NotionBlock = { object: "block", type: "divider", divider: {} };
 
+function notionKey(): string {
+  const key = (process.env.NOTION_API_KEY ?? "").trim();
+  if (!key) throw new Error("NOTION_API_KEY가 설정되지 않았습니다.");
+  // 키 값이 에러 메시지에 실려 클라이언트로 새어 나가지 않도록, 형식 문제는 값 없이 알린다.
+  if (/\s/.test(key)) {
+    throw new Error("NOTION_API_KEY 값에 공백이나 줄바꿈이 섞여 있습니다. 환경변수에 키를 한 번만 넣었는지 확인하세요.");
+  }
+  return key;
+}
+
 export async function notionFetch(path: string, method: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(`https://api.notion.com/v1${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${process.env.NOTION_API_KEY}`,
-      "Notion-Version": NOTION_VERSION,
-      "Content-Type": "application/json",
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  const key = notionKey();
+  let res: Response;
+  try {
+    res = await fetch(`https://api.notion.com/v1${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Notion-Version": NOTION_VERSION,
+        "Content-Type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // fetch 예외 메시지에는 헤더 값(키)이 들어갈 수 있으므로 그대로 던지지 않는다
+    throw new Error("노션 API 요청에 실패했습니다. 네트워크 또는 NOTION_API_KEY 형식을 확인하세요.");
+  }
   if (!res.ok) {
     const detail = (await res.json().catch(() => ({}))) as { message?: string; code?: string };
     if (res.status === 404 || detail.code === "object_not_found") {
